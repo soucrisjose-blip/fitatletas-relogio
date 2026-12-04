@@ -8,6 +8,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - run: curl -sf -m 90 -H "Authorization: Bearer $S" https://fitatletas-openreply.vercel.app/api/cron/fila
+      - name: Chama a fila do robo
         env:
           S: ${{ secrets.CRON_SECRET }}
+        run: |
+          curl -sf -m 90 -H "Authorization: Bearer $S" https://fitatletas-openreply.vercel.app/api/cron/fila
