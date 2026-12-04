@@ -1,0 +1,13 @@
+name: relogio
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+jobs:
+  fila:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - run: curl -sf -m 90 -H "Authorization: Bearer $S" https://fitatletas-openreply.vercel.app/api/cron/fila
+        env:
+          S: ${{ secrets.CRON_SECRET }}
