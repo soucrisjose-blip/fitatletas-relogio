@@ -1,14 +1,53 @@
 name: relogio
+# Bate de 5 em 5 minutos. Confere a fila de DMs e dispara cada rotina do robô que já passou da hora e ainda não rodou.
+# Se uma batida falhar, a próxima recupera. O robô não posta duas vezes (marca cada post como publicado).
 on:
   schedule:
     - cron: "*/5 * * * *"
   workflow_dispatch:
 jobs:
-  fila:
+  bate:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 4
     steps:
-      - name: Chama a fila do robo
+      - name: Dispara o que está na hora
+        env:
+          T: ${{ secrets.DISPARO_TOKEN }}
+        shell: python
+        run: |
+          import os, json, datetime, urllib.request, urllib.parse
+          R = "soucrisjose-blip/fitatletas-robo"
+          H = {"Authorization": "Bearer " + os.environ["T"], "Accept": "application/vnd.github+json"}
+          def api(caminho, corpo=None):
+              req = urllib.request.Request("https://api.github.com" + caminho, headers=H, method="POST" if corpo is not None else "GET",
+                                           data=json.dumps(corpo).encode() if corpo is not None else None)
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  t = r.read()
+                  return json.loads(t) if t else {}
+          br = datetime.timezone(datetime.timedelta(hours=-3))
+          agora = datetime.datetime.now(br)
+          pub = "fitatletas-publicador.yml"
+          horarios = [("05:30", "fitatletas-curadoria.yml", None), ("07:00", pub, None), ("12:05", pub, None),
+                      ("13:00", "fitatletas-vitrine.yml", None), ("18:30", pub, None), ("19:00", pub, None),
+                      ("20:30", pub, None), ("21:00", "fitatletas-rotinas.yml", "resumo")]
+          if agora.weekday() == 0: horarios.append(("10:00", "fitatletas-rotinas.yml", "enquete-abre"))
+          if agora.weekday() == 6: horarios.append(("20:00", "fitatletas-rotinas.yml", "enquete-fecha"))
+          for hhmm, wf, rotina in horarios:
+              h, m = map(int, hhmm.split(":"))
+              hora = agora.replace(hour=h, minute=m, second=0, microsecond=0)
+              if not (hora <= agora < hora + datetime.timedelta(hours=3)):
+                  continue
+              desde = hora.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+              runs = api(f"/repos/{R}/actions/workflows/{wf}/runs?per_page=20&created=" + urllib.parse.quote(">=" + desde))["workflow_runs"]
+              if rotina:
+                  runs = [r for r in runs if rotina in (r.get("display_title") or "")]
+              if runs:
+                  continue
+              api(f"/repos/{R}/actions/workflows/{wf}/dispatches", {"ref": "main", "inputs": {"rotina": rotina} if rotina else {}})
+              print(f"disparei {wf} {rotina or ''} ({hhmm})")
+          print("ok", agora.strftime("%H:%M"))
+
+      - name: Fila de DMs
         env:
           S: ${{ secrets.CRON_SECRET }}
         run: |
