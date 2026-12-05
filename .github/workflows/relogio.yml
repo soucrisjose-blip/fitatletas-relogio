@@ -21,6 +21,7 @@ jobs:
         env:
           T: ${{ secrets.DISPARO_TOKEN }}
           S: ${{ secrets.CRON_SECRET }}
+          TG: ${{ secrets.TELEGRAM_BOT_TOKEN }}
         shell: python
         run: |
           import os, json, time, datetime, urllib.request, urllib.parse
@@ -54,6 +55,18 @@ jobs:
                       continue
                   api(f"/repos/{R}/actions/workflows/{wf}/dispatches", {"ref": "main", "inputs": {"rotina": rotina} if rotina else {}})
                   print(f"{agora:%H:%M} disparei {wf} {rotina or ''} ({hhmm})", flush=True)
+          def botoes():
+              # Espia o Telegram sem apagar nada (sem offset). Se o Cris tocou num botão, chama o publicador na hora.
+              tg = "https://api.telegram.org/bot" + os.environ["TG"] + "/getUpdates?allowed_updates=" + urllib.parse.quote('["callback_query"]')
+              with urllib.request.urlopen(tg, timeout=30) as r:
+                  ups = json.loads(r.read()).get("result", [])
+              if not any(u.get("callback_query") for u in ups):
+                  return
+              ativos = [x for st in ("queued", "in_progress") for x in api(f"/repos/{R}/actions/workflows/{pub}/runs?status={st}&per_page=5")["workflow_runs"]]
+              if ativos:
+                  return
+              api(f"/repos/{R}/actions/workflows/{pub}/dispatches", {"ref": "main", "inputs": {}})
+              print(f"{datetime.datetime.now(br):%H:%M} botão no Telegram: disparei o publicador", flush=True)
           def fila():
               req = urllib.request.Request("https://fitatletas-openreply.vercel.app/api/cron/fila",
                                            headers={"Authorization": "Bearer " + os.environ["S"]})
@@ -62,6 +75,8 @@ jobs:
           while time.time() - inicio < 5.75 * 3600:
               try: confere()
               except Exception as e: print("erro confere:", e, flush=True)
+              try: botoes()
+              except Exception as e: print("erro botoes:", e, flush=True)
               if volta % 5 == 0:
                   try: fila()
                   except Exception as e: print("erro fila:", e, flush=True)
