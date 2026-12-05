@@ -1,21 +1,29 @@
 name: relogio
-# Bate de 5 em 5 minutos. Confere a fila de DMs e dispara cada rotina do robô que já passou da hora e ainda não rodou.
-# Se uma batida falhar, a próxima recupera. O robô não posta duas vezes (marca cada post como publicado).
+# Vigia contínuo: cada execução fica acordada ~5h45, conferindo a cada minuto se alguma rotina do robô
+# passou da hora e ainda não rodou, e chamando a fila de DMs a cada 5 minutos. Ao terminar, chama a próxima.
+# O agendamento de hora em hora é só reserva, para religar a corrente se ela cair.
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "17 * * * *"
   workflow_dispatch:
+concurrency:
+  group: relogio
+  cancel-in-progress: false
+permissions:
+  actions: write
+  contents: read
 jobs:
-  bate:
+  vigia:
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 355
     steps:
-      - name: Dispara o que está na hora
+      - name: Vigia
         env:
           T: ${{ secrets.DISPARO_TOKEN }}
+          S: ${{ secrets.CRON_SECRET }}
         shell: python
         run: |
-          import os, json, datetime, urllib.request, urllib.parse
+          import os, json, time, datetime, urllib.request, urllib.parse
           R = "soucrisjose-blip/fitatletas-robo"
           H = {"Authorization": "Bearer " + os.environ["T"], "Accept": "application/vnd.github+json"}
           def api(caminho, corpo=None):
@@ -25,30 +33,44 @@ jobs:
                   t = r.read()
                   return json.loads(t) if t else {}
           br = datetime.timezone(datetime.timedelta(hours=-3))
-          agora = datetime.datetime.now(br)
           pub = "fitatletas-publicador.yml"
-          horarios = [("05:30", "fitatletas-curadoria.yml", None), ("07:00", pub, None), ("12:05", pub, None),
-                      ("13:00", "fitatletas-vitrine.yml", None), ("18:30", pub, None), ("19:00", pub, None),
-                      ("20:30", pub, None), ("21:00", "fitatletas-rotinas.yml", "resumo")]
-          if agora.weekday() == 0: horarios.append(("10:00", "fitatletas-rotinas.yml", "enquete-abre"))
-          if agora.weekday() == 6: horarios.append(("20:00", "fitatletas-rotinas.yml", "enquete-fecha"))
-          for hhmm, wf, rotina in horarios:
-              h, m = map(int, hhmm.split(":"))
-              hora = agora.replace(hour=h, minute=m, second=0, microsecond=0)
-              if not (hora <= agora < hora + datetime.timedelta(hours=3)):
-                  continue
-              desde = hora.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-              runs = api(f"/repos/{R}/actions/workflows/{wf}/runs?per_page=20&created=" + urllib.parse.quote(">=" + desde))["workflow_runs"]
-              if rotina:
-                  runs = [r for r in runs if rotina in (r.get("display_title") or "")]
-              if runs:
-                  continue
-              api(f"/repos/{R}/actions/workflows/{wf}/dispatches", {"ref": "main", "inputs": {"rotina": rotina} if rotina else {}})
-              print(f"disparei {wf} {rotina or ''} ({hhmm})")
-          print("ok", agora.strftime("%H:%M"))
+          def confere():
+              agora = datetime.datetime.now(br)
+              horarios = [("05:30", "fitatletas-curadoria.yml", None), ("07:00", pub, None), ("12:05", pub, None),
+                          ("13:00", "fitatletas-vitrine.yml", None), ("18:30", pub, None), ("19:00", pub, None),
+                          ("20:30", pub, None), ("21:00", "fitatletas-rotinas.yml", "resumo")]
+              if agora.weekday() == 0: horarios.append(("10:00", "fitatletas-rotinas.yml", "enquete-abre"))
+              if agora.weekday() == 6: horarios.append(("20:00", "fitatletas-rotinas.yml", "enquete-fecha"))
+              for hhmm, wf, rotina in horarios:
+                  h, m = map(int, hhmm.split(":"))
+                  hora = agora.replace(hour=h, minute=m, second=0, microsecond=0)
+                  if not (hora <= agora < hora + datetime.timedelta(hours=3)):
+                      continue
+                  desde = hora.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                  runs = api(f"/repos/{R}/actions/workflows/{wf}/runs?per_page=20&created=" + urllib.parse.quote(">=" + desde))["workflow_runs"]
+                  if rotina:
+                      runs = [r for r in runs if rotina in (r.get("display_title") or "")]
+                  if runs:
+                      continue
+                  api(f"/repos/{R}/actions/workflows/{wf}/dispatches", {"ref": "main", "inputs": {"rotina": rotina} if rotina else {}})
+                  print(f"{agora:%H:%M} disparei {wf} {rotina or ''} ({hhmm})", flush=True)
+          def fila():
+              req = urllib.request.Request("https://fitatletas-openreply.vercel.app/api/cron/fila",
+                                           headers={"Authorization": "Bearer " + os.environ["S"]})
+              urllib.request.urlopen(req, timeout=90).read()
+          inicio, volta = time.time(), 0
+          while time.time() - inicio < 5.75 * 3600:
+              try: confere()
+              except Exception as e: print("erro confere:", e, flush=True)
+              if volta % 5 == 0:
+                  try: fila()
+                  except Exception as e: print("erro fila:", e, flush=True)
+              volta += 1
+              time.sleep(60)
+          print("fim do turno", flush=True)
 
-      - name: Fila de DMs
+      - name: Chama o próximo turno
+        if: always()
         env:
-          S: ${{ secrets.CRON_SECRET }}
-        run: |
-          curl -sf -m 90 -H "Authorization: Bearer $S" https://fitatletas-openreply.vercel.app/api/cron/fila
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run relogio.yml -R "${{ github.repository }}" --ref main
