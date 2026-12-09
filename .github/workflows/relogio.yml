@@ -38,7 +38,8 @@ jobs:
           def confere():
               agora = datetime.datetime.now(br)
               horarios = [("05:30", "fitatletas-curadoria.yml", None), ("07:00", pub, None), ("12:05", pub, None),
-                          ("13:00", "fitatletas-vitrine.yml", None), ("18:30", pub, None), ("19:00", pub, None),
+                          ("06:00", "fitatletas-vitrine.yml", None), ("13:00", "fitatletas-vitrine.yml", None),
+                          ("19:00", "fitatletas-vitrine.yml", None), ("18:30", pub, None), ("19:00", pub, None),
                           ("20:30", pub, None), ("21:00", "fitatletas-rotinas.yml", "resumo")]
               if agora.weekday() == 0: horarios.append(("10:00", "fitatletas-rotinas.yml", "enquete-abre"))
               if agora.weekday() == 6: horarios.append(("20:00", "fitatletas-rotinas.yml", "enquete-fecha"))
